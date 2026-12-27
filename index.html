@@ -1,0 +1,954 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OSLab Interactive — OS Kernel & CPU Scheduling Simulator</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            surface: {
+              950: '#090d16',
+              900: '#0f1623',
+              800: '#161f32',
+              700: '#1e2940',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    body {
+      background-color: #090d16;
+      color: #e2e8f0;
+      font-family: 'Inter', system-ui, sans-serif;
+    }
+    /* Custom scrollbar for dark developer aesthetic */
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #0f1623; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 9999px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    /* Smooth bar entry animation for Gantt chart */
+    @keyframes slideInBar {
+      from { transform: scaleX(0); opacity: 0.4; }
+      to { transform: scaleX(1); opacity: 1; }
+    }
+    .gantt-block {
+      transform-origin: left center;
+      animation: slideInBar 0.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button {
+      opacity: 0.6;
+    }
+  </style>
+</head>
+<body class="min-h-screen antialiased selection:bg-blue-500/30 selection:text-blue-200">
+
+  <!-- Top Navigation Header -->
+  <header class="sticky top-0 z-30 border-b border-slate-800/80 bg-surface-950/90 backdrop-blur-md">
+    <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+      <div class="flex flex-col gap-3 py-4 sm:flex-row sm:items-center sm:justify-between">
+        <!-- Brand -->
+        <div class="flex items-center gap-3">
+          <div class="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 shadow-lg shadow-blue-500/20">
+            <svg class="h-5 w-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9 3v2m6-2v2M9 19v2m6-2v2M5 9H3m2 6H3m18-6h-2m2 6h-2M7 19h10a2 2 0 002-2V7a2 2 0 00-2-2H7a2 2 0 00-2 2v10a2 2 0 002 2zM9 9h6v6H9V9z" />
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="text-lg font-bold tracking-tight text-white">OSLab Interactive</h1>
+              <span class="rounded-full bg-blue-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-blue-400 border border-blue-500/25">v1.0</span>
+            </div>
+            <p class="text-xs text-slate-400">OS Kernel, CPU Scheduling &amp; Virtual Memory Simulator</p>
+          </div>
+        </div>
+
+        <!-- Tab Switcher -->
+        <nav class="flex rounded-xl bg-surface-900 p-1 border border-slate-800" role="tablist">
+          <button id="tab-cpu" onclick="switchTab('cpu')" role="tab" aria-selected="true"
+            class="flex items-center gap-2 rounded-lg px-4 py-2 text-xs sm:text-sm font-semibold transition-all bg-blue-600 text-white shadow-sm">
+            <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+            </svg>
+            CPU Scheduling
+          </button>
+          <button id="tab-page" onclick="switchTab('page')" role="tab" aria-selected="false"
+            class="flex items-center gap-2 rounded-lg px-4 py-2 text-xs sm:text-sm font-semibold transition-all text-slate-400 hover:text-slate-200">
+            <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4" />
+            </svg>
+            Page Replacement
+          </button>
+        </nav>
+      </div>
+    </div>
+  </header>
+
+  <!-- Toast Notification Banner (No alert() used) -->
+  <div id="toast" class="fixed bottom-5 right-5 z-50 hidden transform rounded-xl border border-slate-700 bg-surface-800 px-4 py-3 text-sm font-medium text-slate-100 shadow-2xl transition-all">
+    <span id="toast-msg"></span>
+  </div>
+
+  <!-- Main Content Container -->
+  <main class="mx-auto max-w-7xl px-4 py-6 sm:px-6 lg:px-8 space-y-6">
+
+    <!-- =================================================================== -->
+    <!-- TAB 1: CPU SCHEDULING SIMULATOR                                      -->
+    <!-- =================================================================== -->
+    <section id="panel-cpu" class="space-y-6">
+
+      <!-- Controls & Process Input Grid -->
+      <div class="grid grid-cols-1 gap-6 lg:grid-cols-12">
+
+        <!-- Left: Algorithm Configuration Card -->
+        <div class="lg:col-span-4 rounded-2xl border border-slate-800 bg-surface-900 p-5 shadow-xl space-y-5">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300">Configuration</h2>
+            <span class="text-[11px] font-mono text-slate-500">GATE CSE Core</span>
+          </div>
+
+          <div class="space-y-4">
+            <div>
+              <label for="cpu-algo" class="block text-xs font-medium text-slate-400 mb-1.5">Scheduling Algorithm</label>
+              <select id="cpu-algo" onchange="onAlgoChange()"
+                class="w-full rounded-xl border border-slate-700 bg-surface-800 px-3.5 py-2.5 text-sm font-medium text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20">
+                <option value="FCFS">FCFS (First-Come, First-Served)</option>
+                <option value="SJF">SJF (Shortest Job First — Non-Preemptive)</option>
+                <option value="SRTF">SRTF (Shortest Remaining Time First)</option>
+                <option value="RR">Round Robin (Preemptive)</option>
+                <option value="PRIORITY">Priority Scheduling (Non-Preemptive)</option>
+              </select>
+            </div>
+
+            <!-- Time Quantum (Only visible for RR) -->
+            <div id="tq-wrapper" class="hidden">
+              <label for="time-quantum" class="block text-xs font-medium text-slate-400 mb-1.5">Time Quantum (ms)</label>
+              <input id="time-quantum" type="number" min="1" max="50" value="2"
+                class="w-full rounded-xl border border-slate-700 bg-surface-800 px-3.5 py-2.5 font-mono text-sm text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20" />
+            </div>
+
+            <!-- Priority note -->
+            <div id="priority-note" class="hidden rounded-xl border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
+              Lower priority number = <strong>Higher Priority</strong> (e.g., 1 runs before 3).
+            </div>
+
+            <button onclick="runCPUSimulation()"
+              class="w-full flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-3 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 hover:from-blue-500 hover:to-indigo-500 active:scale-[0.98] transition-all">
+              <svg class="h-4 w-4" fill="currentColor" viewBox="0 0 20 20">
+                <path d="M6.3 2.841A1.5 1.5 0 004 4.11V15.89a1.5 1.5 0 002.3 1.269l9.344-5.89a1.5 1.5 0 000-2.538L6.3 2.84z" />
+              </svg>
+              Run Simulation
+            </button>
+          </div>
+
+          <!-- Brief Algorithm Comparison Card -->
+          <div class="rounded-xl border border-slate-800 bg-surface-950/70 p-4 space-y-2.5">
+            <h3 class="text-xs font-bold uppercase tracking-wider text-blue-400">Algorithm Quick Notes</h3>
+            <div id="algo-desc" class="text-xs leading-relaxed text-slate-400">
+              <!-- Dynamically filled by JS -->
+            </div>
+            <div class="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800/80 text-[11px]">
+              <div>
+                <span class="text-slate-500">Mode:</span>
+                <span id="algo-mode" class="ml-1 font-semibold text-slate-200">Non-Preemptive</span>
+              </div>
+              <div>
+                <span class="text-slate-500">Starvation:</span>
+                <span id="algo-starve" class="ml-1 font-semibold text-emerald-400">None</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right: Editable Process Table -->
+        <div class="lg:col-span-8 rounded-2xl border border-slate-800 bg-surface-900 p-5 shadow-xl flex flex-col">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300">Process Queue</h2>
+              <p class="text-xs text-slate-500">Edit Arrival Time, Burst Time, and Priority directly in the table.</p>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button onclick="loadSampleProcesses()"
+                class="rounded-lg border border-slate-700 bg-surface-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-surface-700 transition">
+                Load Sample Preset
+              </button>
+              <button onclick="addProcessRow()"
+                class="rounded-lg border border-blue-500/40 bg-blue-500/15 px-3 py-1.5 text-xs font-semibold text-blue-300 hover:bg-blue-500/25 transition">
+                + Add Process
+              </button>
+              <button onclick="clearProcesses()"
+                class="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-1.5 text-xs font-medium text-rose-300 hover:bg-rose-500/20 transition">
+                Clear / Reset
+              </button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto rounded-xl border border-slate-800 flex-1">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-surface-950/90 text-xs uppercase tracking-wider text-slate-400 border-b border-slate-800">
+                <tr>
+                  <th class="px-4 py-3 font-semibold">PID</th>
+                  <th class="px-4 py-3 font-semibold">Arrival Time</th>
+                  <th class="px-4 py-3 font-semibold">Burst Time</th>
+                  <th class="px-4 py-3 font-semibold">Priority</th>
+                  <th class="px-4 py-3 text-right font-semibold">Action</th>
+                </tr>
+              </thead>
+              <tbody id="process-tbody" class="divide-y divide-slate-800/70 bg-surface-900">
+                <!-- Filled by JS -->
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- Summary KPI Cards -->
+      <div class="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+        <div class="rounded-2xl border border-slate-800 bg-surface-900 p-4">
+          <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Avg Turnaround (TAT)</p>
+          <p id="kpi-tat" class="mt-2 font-mono text-2xl font-bold text-blue-400">—</p>
+        </div>
+        <div class="rounded-2xl border border-slate-800 bg-surface-900 p-4">
+          <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Avg Waiting (WT)</p>
+          <p id="kpi-wt" class="mt-2 font-mono text-2xl font-bold text-amber-400">—</p>
+        </div>
+        <div class="rounded-2xl border border-slate-800 bg-surface-900 p-4">
+          <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Avg Response (RT)</p>
+          <p id="kpi-rt" class="mt-2 font-mono text-2xl font-bold text-purple-400">—</p>
+        </div>
+        <div class="rounded-2xl border border-slate-800 bg-surface-900 p-4">
+          <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">CPU Utilization</p>
+          <p id="kpi-util" class="mt-2 font-mono text-2xl font-bold text-emerald-400">—</p>
+        </div>
+        <div class="rounded-2xl border border-slate-800 bg-surface-900 p-4 col-span-2 sm:col-span-1">
+          <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Throughput</p>
+          <p id="kpi-tput" class="mt-2 font-mono text-2xl font-bold text-cyan-400">—</p>
+        </div>
+      </div>
+
+      <!-- Interactive Gantt Chart -->
+      <div class="rounded-2xl border border-slate-800 bg-surface-900 p-5 shadow-xl space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300">Gantt Chart Timeline</h2>
+            <p class="text-xs text-slate-500">Color-coded CPU execution slices with exact start &amp; end time markers.</p>
+          </div>
+          <span id="gantt-total-time" class="rounded-lg bg-surface-800 px-3 py-1 font-mono text-xs text-slate-300 border border-slate-700">Total Time: 0 ms</span>
+        </div>
+
+        <div id="gantt-container" class="overflow-x-auto pb-4 pt-2">
+          <div class="flex min-h-[76px] items-center justify-center rounded-xl border border-dashed border-slate-700 text-xs text-slate-500">
+            Click "Run Simulation" to generate the Gantt Chart.
+          </div>
+        </div>
+      </div>
+
+      <!-- Detailed Metrics Table -->
+      <div class="rounded-2xl border border-slate-800 bg-surface-900 p-5 shadow-xl space-y-4">
+        <div class="flex items-center justify-between">
+          <div>
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300">Detailed Process Metrics</h2>
+            <p class="text-xs text-slate-500 font-mono">TAT = CT − AT &nbsp;|&nbsp; WT = TAT − BT &nbsp;|&nbsp; RT = First Start − AT</p>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto rounded-xl border border-slate-800">
+          <table class="w-full text-left text-sm">
+            <thead class="bg-surface-950/90 text-xs uppercase tracking-wider text-slate-400 border-b border-slate-800">
+              <tr>
+                <th class="px-4 py-3 font-semibold">PID</th>
+                <th class="px-4 py-3 font-semibold">AT</th>
+                <th class="px-4 py-3 font-semibold">BT</th>
+                <th class="px-4 py-3 font-semibold">Priority</th>
+                <th class="px-4 py-3 font-semibold text-blue-300">CT</th>
+                <th class="px-4 py-3 font-semibold text-indigo-300">TAT</th>
+                <th class="px-4 py-3 font-semibold text-amber-300">WT</th>
+                <th class="px-4 py-3 font-semibold text-purple-300">RT</th>
+              </tr>
+            </thead>
+            <tbody id="metrics-tbody" class="divide-y divide-slate-800/70 bg-surface-900 font-mono text-xs sm:text-sm">
+              <tr>
+                <td colspan="8" class="px-4 py-8 text-center font-sans text-xs text-slate-500">No simulation results yet.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Compact Comparison Matrix Card -->
+      <div class="rounded-2xl border border-slate-800 bg-surface-900 p-5 shadow-xl space-y-3">
+        <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300">Live Algorithm Comparison (Current Process Set)</h2>
+        <div class="overflow-x-auto rounded-xl border border-slate-800">
+          <table class="w-full text-left text-xs sm:text-sm">
+            <thead class="bg-surface-950/90 uppercase tracking-wider text-slate-400 border-b border-slate-800 text-[11px]">
+              <tr>
+                <th class="px-4 py-2.5">Algorithm</th>
+                <th class="px-4 py-2.5">Avg TAT</th>
+                <th class="px-4 py-2.5">Avg WT</th>
+                <th class="px-4 py-2.5">Avg RT</th>
+                <th class="px-4 py-2.5">CPU Util.</th>
+              </tr>
+            </thead>
+            <tbody id="compare-tbody" class="divide-y divide-slate-800/70 font-mono">
+              <!-- Filled dynamically -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- TAB 2: PAGE REPLACEMENT SIMULATOR                                    -->
+    <!-- =================================================================== -->
+    <section id="panel-page" class="hidden space-y-6">
+
+      <!-- Inputs Card -->
+      <div class="rounded-2xl border border-slate-800 bg-surface-900 p-5 shadow-xl space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300">Virtual Memory Configuration</h2>
+            <p class="text-xs text-slate-500">Simulate page faults and hit ratios across FIFO, LRU, and Optimal policies.</p>
+          </div>
+          <button onclick="loadSampleRefString()"
+            class="rounded-lg border border-slate-700 bg-surface-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-surface-700 transition">
+            Sample Reference String
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 gap-4 md:grid-cols-12">
+          <div class="md:col-span-6">
+            <label for="ref-string" class="block text-xs font-medium text-slate-400 mb-1.5">Page Reference String (comma or space separated)</label>
+            <input id="ref-string" type="text" value="7, 0, 1, 2, 0, 3, 0, 4, 2, 3, 0, 3, 2, 1, 2, 0, 1, 7, 0, 1"
+              placeholder="e.g. 7, 0, 1, 2, 0, 3, 0, 4"
+              class="w-full rounded-xl border border-slate-700 bg-surface-800 px-3.5 py-2.5 font-mono text-sm text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20" />
+          </div>
+
+          <div class="md:col-span-3">
+            <label for="page-algo" class="block text-xs font-medium text-slate-400 mb-1.5">Algorithm</label>
+            <select id="page-algo"
+              class="w-full rounded-xl border border-slate-700 bg-surface-800 px-3.5 py-2.5 text-sm font-medium text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20">
+              <option value="FIFO">FIFO (First-In, First-Out)</option>
+              <option value="LRU">LRU (Least Recently Used)</option>
+              <option value="OPTIMAL">Optimal (Belady's Algorithm)</option>
+            </select>
+          </div>
+
+          <div class="md:col-span-3">
+            <label for="frame-count" class="block text-xs font-medium text-slate-400 mb-1.5">Number of Frames (1 – 7)</label>
+            <div class="flex items-center gap-2">
+              <input id="frame-count" type="number" min="1" max="7" value="3"
+                class="w-full rounded-xl border border-slate-700 bg-surface-800 px-3.5 py-2.5 font-mono text-sm text-slate-100 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20" />
+              <button onclick="runPageSimulation()"
+                class="shrink-0 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-blue-600/25 hover:from-blue-500 hover:to-indigo-500 transition">
+                Simulate
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Page Replacement KPIs -->
+      <div class="grid grid-cols-2 gap-4 sm:grid-cols-4">
+        <div class="rounded-2xl border border-emerald-500/20 bg-surface-900 p-4">
+          <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Total Page Hits</p>
+          <p id="pr-hits" class="mt-2 font-mono text-2xl font-bold text-emerald-400">—</p>
+        </div>
+        <div class="rounded-2xl border border-rose-500/20 bg-surface-900 p-4">
+          <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Total Page Faults</p>
+          <p id="pr-faults" class="mt-2 font-mono text-2xl font-bold text-rose-400">—</p>
+        </div>
+        <div class="rounded-2xl border border-slate-800 bg-surface-900 p-4">
+          <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Hit Ratio</p>
+          <p id="pr-hit-ratio" class="mt-2 font-mono text-2xl font-bold text-blue-400">—</p>
+        </div>
+        <div class="rounded-2xl border border-slate-800 bg-surface-900 p-4">
+          <p class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Fault Ratio</p>
+          <p id="pr-fault-ratio" class="mt-2 font-mono text-2xl font-bold text-amber-400">—</p>
+        </div>
+      </div>
+
+      <!-- Visual Step-by-Step Frame Grid -->
+      <div class="rounded-2xl border border-slate-800 bg-surface-900 p-5 shadow-xl space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 class="text-sm font-bold uppercase tracking-wider text-slate-300">Memory Frame Allocation Grid</h2>
+            <p class="text-xs text-slate-500">Step-by-step physical memory state for every page request.</p>
+          </div>
+          <div class="flex items-center gap-4 text-xs">
+            <span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-emerald-500"></span> Page Hit (H)</span>
+            <span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-rose-500"></span> Page Fault (F)</span>
+          </div>
+        </div>
+
+        <div id="page-grid-container" class="overflow-x-auto pb-2">
+          <div class="flex min-h-[120px] items-center justify-center rounded-xl border border-dashed border-slate-700 text-xs text-slate-500">
+            Click "Simulate" to visualize memory frames.
+          </div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- Footer -->
+  <footer class="mt-10 border-t border-slate-800/70 py-6 text-center text-xs text-slate-500">
+    Built with HTML, Tailwind CSS &amp; Vanilla JS &bull; <span class="text-slate-400 font-medium">OSLab Interactive</span> — Designed for OS &amp; GATE CSE mastery.
+  </footer>
+
+  <!-- =================================================================== -->
+  <!-- JAVASCRIPT LOGIC                                                     -->
+  <!-- =================================================================== -->
+  <script>
+    // Color palette for distinct process blocks in Gantt chart
+    const PROC_COLORS = [
+      'bg-blue-600 border-blue-400',
+      'bg-emerald-600 border-emerald-400',
+      'bg-purple-600 border-purple-400',
+      'bg-amber-600 border-amber-400',
+      'bg-rose-600 border-rose-400',
+      'bg-cyan-600 border-cyan-400',
+      'bg-indigo-600 border-indigo-400',
+      'bg-teal-600 border-teal-400',
+      'bg-pink-600 border-pink-400',
+      'bg-orange-600 border-orange-400'
+    ];
+
+    const ALGO_INFO = {
+      FCFS: {
+        desc: 'Executes processes strictly in the order they arrive. Simple to implement using a FIFO queue, but suffers from the convoy effect when a long job blocks shorter ones.',
+        mode: 'Non-Preemptive',
+        starve: 'None',
+        starveColor: 'text-emerald-400'
+      },
+      SJF: {
+        desc: 'Selects the ready process with the smallest Burst Time. Minimizes average waiting time among non-preemptive policies, though exact burst time is hard to predict in practice.',
+        mode: 'Non-Preemptive',
+        starve: 'Possible',
+        starveColor: 'text-amber-400'
+      },
+      SRTF: {
+        desc: 'Preemptive version of SJF. Whenever a new process arrives with a remaining time shorter than the current running process, the CPU preempts and switches to the shorter job.',
+        mode: 'Preemptive',
+        starve: 'Possible',
+        starveColor: 'text-rose-400'
+      },
+      RR: {
+        desc: 'Each process gets a fixed Time Quantum (TQ) in a cyclic ready queue. Guarantees fair CPU sharing and low response time, ideal for time-sharing operating systems.',
+        mode: 'Preemptive',
+        starve: 'None',
+        starveColor: 'text-emerald-400'
+      },
+      PRIORITY: {
+        desc: 'Dispatches the available process with the highest priority (lowest numeric value). Widely used in real-time systems; aging can prevent indefinite starvation of low-priority jobs.',
+        mode: 'Non-Preemptive',
+        starve: 'Possible',
+        starveColor: 'text-amber-400'
+      }
+    };
+
+    let processes = [];
+    let nextPidNum = 1;
+
+    function showToast(msg) {
+      const toast = document.getElementById('toast');
+      document.getElementById('toast-msg').textContent = msg;
+      toast.classList.remove('hidden');
+      clearTimeout(window.__toastTimer);
+      window.__toastTimer = setTimeout(() => toast.classList.add('hidden'), 2600);
+    }
+
+    // Tab switching
+    function switchTab(tab) {
+      const isCpu = tab === 'cpu';
+      document.getElementById('panel-cpu').classList.toggle('hidden', !isCpu);
+      document.getElementById('panel-page').classList.toggle('hidden', isCpu);
+
+      const cpuBtn = document.getElementById('tab-cpu');
+      const pageBtn = document.getElementById('tab-page');
+      cpuBtn.setAttribute('aria-selected', isCpu);
+      pageBtn.setAttribute('aria-selected', !isCpu);
+
+      const activeCls = ['bg-blue-600', 'text-white', 'shadow-sm'];
+      const inactiveCls = ['text-slate-400', 'hover:text-slate-200'];
+
+      if (isCpu) {
+        cpuBtn.classList.add(...activeCls);
+        cpuBtn.classList.remove(...inactiveCls);
+        pageBtn.classList.remove(...activeCls);
+        pageBtn.classList.add(...inactiveCls);
+      } else {
+        pageBtn.classList.add(...activeCls);
+        pageBtn.classList.remove(...inactiveCls);
+        cpuBtn.classList.remove(...activeCls);
+        cpuBtn.classList.add(...inactiveCls);
+      }
+    }
+
+    function onAlgoChange() {
+      const algo = document.getElementById('cpu-algo').value;
+      document.getElementById('tq-wrapper').classList.toggle('hidden', algo !== 'RR');
+      document.getElementById('priority-note').classList.toggle('hidden', algo !== 'PRIORITY');
+
+      const info = ALGO_INFO[algo];
+      document.getElementById('algo-desc').textContent = info.desc;
+      document.getElementById('algo-mode').textContent = info.mode;
+      const starveEl = document.getElementById('algo-starve');
+      starveEl.textContent = info.starve;
+      starveEl.className = `ml-1 font-semibold ${info.starveColor}`;
+    }
+
+    function loadSampleProcesses() {
+      processes = [
+        { id: 'P1', at: 0, bt: 6, priority: 2 },
+        { id: 'P2', at: 1, bt: 4, priority: 1 },
+        { id: 'P3', at: 2, bt: 2, priority: 4 },
+        { id: 'P4', at: 3, bt: 5, priority: 3 },
+        { id: 'P5', at: 5, bt: 3, priority: 2 },
+      ];
+      nextPidNum = 6;
+      renderProcessTable();
+      runCPUSimulation();
+      showToast('Loaded sample 5-process preset.');
+    }
+
+    function addProcessRow() {
+      processes.push({ id: `P${nextPidNum++}`, at: 0, bt: 3, priority: 1 });
+      renderProcessTable();
+    }
+
+    function removeProcessRow(idx) {
+      processes.splice(idx, 1);
+      renderProcessTable();
+    }
+
+    function clearProcesses() {
+      processes = [];
+      nextPidNum = 1;
+      renderProcessTable();
+      document.getElementById('gantt-container').innerHTML =
+        `<div class="flex min-h-[76px] items-center justify-center rounded-xl border border-dashed border-slate-700 text-xs text-slate-500">Add processes and click "Run Simulation".</div>`;
+      document.getElementById('metrics-tbody').innerHTML =
+        `<tr><td colspan="8" class="px-4 py-8 text-center font-sans text-xs text-slate-500">No simulation results yet.</td></tr>`;
+      document.getElementById('compare-tbody').innerHTML = '';
+      ['kpi-tat', 'kpi-wt', 'kpi-rt', 'kpi-util', 'kpi-tput'].forEach(id => {
+        document.getElementById(id).textContent = '—';
+      });
+      document.getElementById('gantt-total-time').textContent = 'Total Time: 0 ms';
+    }
+
+    function updateProcField(idx, field, value) {
+      const num = parseInt(value, 10);
+      if (isNaN(num)) return;
+      if (field === 'bt') processes[idx][field] = Math.max(1, num);
+      else if (field === 'at') processes[idx][field] = Math.max(0, num);
+      else processes[idx][field] = Math.max(0, num);
+    }
+
+    function renderProcessTable() {
+      const tbody = document.getElementById('process-tbody');
+      if (processes.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="5" class="px-4 py-8 text-center text-xs text-slate-500">Process queue is empty. Click "+ Add Process" or "Load Sample Preset".</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = processes.map((p, i) => `
+        <tr class="hover:bg-surface-800/50 transition">
+          <td class="px-4 py-2.5 font-mono font-bold text-blue-400">${p.id}</td>
+          <td class="px-4 py-2.5">
+            <input type="number" min="0" value="${p.at}" onchange="updateProcField(${i}, 'at', this.value)"
+              class="w-20 rounded-lg border border-slate-700 bg-surface-950 px-2.5 py-1 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none" />
+          </td>
+          <td class="px-4 py-2.5">
+            <input type="number" min="1" value="${p.bt}" onchange="updateProcField(${i}, 'bt', this.value)"
+              class="w-20 rounded-lg border border-slate-700 bg-surface-950 px-2.5 py-1 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none" />
+          </td>
+          <td class="px-4 py-2.5">
+            <input type="number" min="0" value="${p.priority}" onchange="updateProcField(${i}, 'priority', this.value)"
+              class="w-20 rounded-lg border border-slate-700 bg-surface-950 px-2.5 py-1 font-mono text-xs text-slate-100 focus:border-blue-500 focus:outline-none" />
+          </td>
+          <td class="px-4 py-2.5 text-right">
+            <button onclick="removeProcessRow(${i})" title="Remove ${p.id}"
+              class="rounded-lg p-1.5 text-slate-500 hover:bg-rose-500/15 hover:text-rose-400 transition">
+              <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+              </svg>
+            </button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    // Core scheduling engine (pure function returning timeline + per-process metrics + KPIs)
+    function computeSchedule(rawProcs, algo, quantum = 2) {
+      const list = rawProcs.map((p, idx) => ({
+        ...p,
+        idx,
+        rem: p.bt,
+        ct: 0,
+        tat: 0,
+        wt: 0,
+        rt: -1,
+        firstStart: null,
+        done: false
+      }));
+
+      const n = list.length;
+      const gantt = [];
+      let time = 0;
+      let completed = 0;
+
+      const pushGantt = (pid, start, end, colorIdx) => {
+        if (start === end) return;
+        const last = gantt[gantt.length - 1];
+        if (last && last.pid === pid && last.end === start) {
+          last.end = end;
+        } else {
+          gantt.push({ pid, start, end, colorIdx });
+        }
+      };
+
+      if (algo === 'FCFS') {
+        const sorted = [...list].sort((a, b) => a.at - b.at || a.idx - b.idx);
+        for (const p of sorted) {
+          if (time < p.at) {
+            pushGantt('IDLE', time, p.at, -1);
+            time = p.at;
+          }
+          p.firstStart = time;
+          pushGantt(p.id, time, time + p.bt, p.idx);
+          time += p.bt;
+          p.ct = time;
+        }
+      } else if (algo === 'SJF' || algo === 'PRIORITY') {
+        while (completed < n) {
+          const avail = list.filter(p => !p.done && p.at <= time);
+          if (avail.length === 0) {
+            const nextAt = Math.min(...list.filter(p => !p.done).map(p => p.at));
+            pushGantt('IDLE', time, nextAt, -1);
+            time = nextAt;
+            continue;
+          }
+          avail.sort((a, b) => {
+            if (algo === 'SJF') return a.bt - b.bt || a.at - b.at || a.idx - b.idx;
+            return a.priority - b.priority || a.at - b.at || a.idx - b.idx;
+          });
+          const p = avail[0];
+          p.firstStart = time;
+          pushGantt(p.id, time, time + p.bt, p.idx);
+          time += p.bt;
+          p.ct = time;
+          p.done = true;
+          completed++;
+        }
+      } else if (algo === 'SRTF') {
+        while (completed < n) {
+          const avail = list.filter(p => !p.done && p.at <= time);
+          if (avail.length === 0) {
+            const nextAt = Math.min(...list.filter(p => !p.done).map(p => p.at));
+            pushGantt('IDLE', time, nextAt, -1);
+            time = nextAt;
+            continue;
+          }
+          avail.sort((a, b) => a.rem - b.rem || a.at - b.at || a.idx - b.idx);
+          const p = avail[0];
+          if (p.firstStart === null) p.firstStart = time;
+          pushGantt(p.id, time, time + 1, p.idx);
+          p.rem -= 1;
+          time += 1;
+          if (p.rem === 0) {
+            p.ct = time;
+            p.done = true;
+            completed++;
+          }
+        }
+      } else if (algo === 'RR') {
+        const sorted = [...list].sort((a, b) => a.at - b.at || a.idx - b.idx);
+        const queue = [];
+        let cursor = 0;
+
+        const enqueueArrivals = (upTo) => {
+          while (cursor < n && sorted[cursor].at <= upTo) {
+            queue.push(sorted[cursor]);
+            cursor++;
+          }
+        };
+
+        enqueueArrivals(time);
+        while (completed < n) {
+          if (queue.length === 0) {
+            const nextAt = sorted[cursor].at;
+            pushGantt('IDLE', time, nextAt, -1);
+            time = nextAt;
+            enqueueArrivals(time);
+          }
+          const p = queue.shift();
+          if (p.firstStart === null) p.firstStart = time;
+          const slice = Math.min(quantum, p.rem);
+          pushGantt(p.id, time, time + slice, p.idx);
+          time += slice;
+          p.rem -= slice;
+          enqueueArrivals(time);
+          if (p.rem > 0) {
+            queue.push(p);
+          } else {
+            p.ct = time;
+            p.done = true;
+            completed++;
+          }
+        }
+      }
+
+      let sumTat = 0, sumWt = 0, sumRt = 0, busyTime = 0;
+      for (const p of list) {
+        p.tat = p.ct - p.at;
+        p.wt = p.tat - p.bt;
+        p.rt = p.firstStart - p.at;
+        sumTat += p.tat;
+        sumWt += p.wt;
+        sumRt += p.rt;
+        busyTime += p.bt;
+      }
+
+      const totalTime = gantt.length ? gantt[gantt.length - 1].end : 0;
+      return {
+        gantt,
+        results: list,
+        totalTime,
+        avgTat: sumTat / n,
+        avgWt: sumWt / n,
+        avgRt: sumRt / n,
+        cpuUtil: totalTime > 0 ? (busyTime / totalTime) * 100 : 0,
+        throughput: totalTime > 0 ? n / totalTime : 0
+      };
+    }
+
+    function runCPUSimulation() {
+      if (processes.length === 0) {
+        showToast('Please add at least one process first.');
+        return;
+      }
+      const algo = document.getElementById('cpu-algo').value;
+      const quantum = Math.max(1, parseInt(document.getElementById('time-quantum').value, 10) || 2);
+      const sim = computeSchedule(processes, algo, quantum);
+
+      // Update KPIs
+      document.getElementById('kpi-tat').textContent = sim.avgTat.toFixed(2);
+      document.getElementById('kpi-wt').textContent = sim.avgWt.toFixed(2);
+      document.getElementById('kpi-rt').textContent = sim.avgRt.toFixed(2);
+      document.getElementById('kpi-util').textContent = `${sim.cpuUtil.toFixed(1)}%`;
+      document.getElementById('kpi-tput').textContent = `${sim.throughput.toFixed(2)} p/ms`;
+      document.getElementById('gantt-total-time').textContent = `Total Time: ${sim.totalTime} ms`;
+
+      // Render Gantt Chart
+      const gc = document.getElementById('gantt-container');
+      const total = sim.totalTime || 1;
+      const blocksHtml = sim.gantt.map((b, i) => {
+        const dur = b.end - b.start;
+        const pct = Math.max((dur / total) * 100, 6);
+        const isIdle = b.pid === 'IDLE';
+        const colorCls = isIdle
+          ? 'bg-slate-800/80 border-slate-600 border-dashed text-slate-400'
+          : `${PROC_COLORS[b.colorIdx % PROC_COLORS.length]} text-white shadow-md`;
+        return `
+          <div class="gantt-block relative flex flex-col justify-between shrink-0" style="width: ${pct}%; min-width: 54px; animation-delay: ${i * 55}ms">
+            <div class="flex h-12 items-center justify-center rounded-lg border mx-0.5 font-mono text-xs font-bold ${colorCls}" title="${b.pid}: ${b.start}ms → ${b.end}ms (${dur}ms)">
+              ${b.pid}
+            </div>
+            <div class="mt-1.5 flex justify-between px-1 font-mono text-[10px] text-slate-400">
+              <span>${i === 0 ? b.start : ''}</span>
+              <span class="font-semibold text-slate-200">${b.end}</span>
+            </div>
+          </div>`;
+      }).join('');
+      gc.innerHTML = `<div class="flex w-full items-stretch min-w-[420px]">${blocksHtml}</div>`;
+
+      // Render Metrics Table
+      document.getElementById('metrics-tbody').innerHTML = sim.results.map(p => `
+        <tr class="hover:bg-surface-800/40 transition">
+          <td class="px-4 py-2.5 font-bold text-blue-400">${p.id}</td>
+          <td class="px-4 py-2.5 text-slate-300">${p.at}</td>
+          <td class="px-4 py-2.5 text-slate-300">${p.bt}</td>
+          <td class="px-4 py-2.5 text-slate-300">${p.priority}</td>
+          <td class="px-4 py-2.5 font-semibold text-blue-300">${p.ct}</td>
+          <td class="px-4 py-2.5 font-semibold text-indigo-300">${p.tat}</td>
+          <td class="px-4 py-2.5 font-semibold text-amber-300">${p.wt}</td>
+          <td class="px-4 py-2.5 font-semibold text-purple-300">${p.rt}</td>
+        </tr>
+      `).join('');
+
+      // Render Live Algorithm Comparison Matrix
+      const allAlgos = [
+        { key: 'FCFS', label: 'FCFS' },
+        { key: 'SJF', label: 'SJF (Non-Preemptive)' },
+        { key: 'SRTF', label: 'SRTF (Preemptive)' },
+        { key: 'RR', label: `Round Robin (q=${quantum})` },
+        { key: 'PRIORITY', label: 'Priority (Non-Preemptive)' }
+      ];
+      document.getElementById('compare-tbody').innerHTML = allAlgos.map(a => {
+        const res = computeSchedule(processes, a.key, quantum);
+        const active = a.key === algo ? 'bg-blue-500/10 text-blue-200' : 'text-slate-300';
+        return `
+          <tr class="${active} hover:bg-surface-800/50 transition">
+            <td class="px-4 py-2.5 font-sans font-semibold">${a.label} ${a.key === algo ? '<span class="ml-1.5 rounded bg-blue-500/20 px-1.5 py-0.5 text-[10px] text-blue-300">Active</span>' : ''}</td>
+            <td class="px-4 py-2.5">${res.avgTat.toFixed(2)}</td>
+            <td class="px-4 py-2.5">${res.avgWt.toFixed(2)}</td>
+            <td class="px-4 py-2.5">${res.avgRt.toFixed(2)}</td>
+            <td class="px-4 py-2.5 text-emerald-400">${res.cpuUtil.toFixed(1)}%</td>
+          </tr>`;
+      }).join('');
+    }
+
+    // ===================================================================
+    // PAGE REPLACEMENT SIMULATOR
+    // ===================================================================
+    function loadSampleRefString() {
+      document.getElementById('ref-string').value = '7, 0, 1, 2, 0, 3, 0, 4, 2, 3, 0, 3, 2, 1, 2, 0, 1, 7, 0, 1';
+      document.getElementById('frame-count').value = 3;
+      runPageSimulation();
+      showToast('Loaded classic OS reference string.');
+    }
+
+    function runPageSimulation() {
+      const raw = document.getElementById('ref-string').value;
+      const pages = raw
+        .split(/[\s,]+/)
+        .map(s => parseInt(s.trim(), 10))
+        .filter(n => !isNaN(n));
+
+      if (pages.length === 0) {
+        showToast('Enter a valid reference string of integers.');
+        return;
+      }
+
+      const cap = Math.min(7, Math.max(1, parseInt(document.getElementById('frame-count').value, 10) || 3));
+      document.getElementById('frame-count').value = cap;
+      const algo = document.getElementById('page-algo').value;
+
+      const frames = [];
+      let fifoPtr = 0;
+      const lastUsed = new Map();
+      let hits = 0, faults = 0;
+      const steps = [];
+
+      for (let i = 0; i < pages.length; i++) {
+        const page = pages[i];
+        let isHit = frames.includes(page);
+
+        if (isHit) {
+          hits++;
+        } else {
+          faults++;
+          if (frames.length < cap) {
+            frames.push(page);
+          } else if (algo === 'FIFO') {
+            frames[fifoPtr] = page;
+            fifoPtr = (fifoPtr + 1) % cap;
+          } else if (algo === 'LRU') {
+            let lruIdx = 0;
+            let oldest = Infinity;
+            for (let f = 0; f < frames.length; f++) {
+              const t = lastUsed.get(frames[f]) ?? -1;
+              if (t < oldest) {
+                oldest = t;
+                lruIdx = f;
+              }
+            }
+            frames[lruIdx] = page;
+          } else if (algo === 'OPTIMAL') {
+            let replaceIdx = 0;
+            let farthest = -1;
+            for (let f = 0; f < frames.length; f++) {
+              const nextUse = pages.slice(i + 1).indexOf(frames[f]);
+              if (nextUse === -1) {
+                replaceIdx = f;
+                break;
+              }
+              if (nextUse > farthest) {
+                farthest = nextUse;
+                replaceIdx = f;
+              }
+            }
+            frames[replaceIdx] = page;
+          }
+        }
+        lastUsed.set(page, i);
+
+        // Snapshot of physical memory frames
+        const snapshot = [];
+        for (let f = 0; f < cap; f++) {
+          snapshot.push(f < frames.length ? frames[f] : null);
+        }
+        steps.push({ page, isHit, snapshot });
+      }
+
+      const total = pages.length;
+      document.getElementById('pr-hits').textContent = hits;
+      document.getElementById('pr-faults').textContent = faults;
+      document.getElementById('pr-hit-ratio').textContent = `${((hits / total) * 100).toFixed(1)}%`;
+      document.getElementById('pr-fault-ratio').textContent = `${((faults / total) * 100).toFixed(1)}%`;
+
+      // Render Frame Grid Table
+      let headerCols = steps.map(s =>
+        `<th class="px-2.5 py-2.5 text-center font-mono text-xs font-bold text-slate-200 border-l border-slate-800/70 min-w-[42px]">${s.page}</th>`
+      ).join('');
+
+      let rowsHtml = '';
+      for (let f = 0; f < cap; f++) {
+        let cells = steps.map(s => {
+          const val = s.snapshot[f];
+          const highlight = val === s.page
+            ? (s.isHit ? 'bg-emerald-500/20 text-emerald-300 font-bold' : 'bg-rose-500/20 text-rose-300 font-bold')
+            : 'text-slate-300';
+          return `<td class="px-2 py-2.5 text-center font-mono text-xs border-l border-slate-800/70 ${highlight}">${val !== null ? val : '—'}</td>`;
+        }).join('');
+        rowsHtml += `
+          <tr class="border-t border-slate-800/70">
+            <td class="sticky left-0 bg-surface-950 px-3 py-2.5 text-xs font-semibold text-slate-400 whitespace-nowrap">Frame ${f}</td>
+            ${cells}
+          </tr>`;
+      }
+
+      let statusRow = steps.map(s =>
+        `<td class="px-2 py-2 text-center font-mono text-[11px] font-bold border-l border-slate-800/70 ${s.isHit ? 'bg-emerald-500/15 text-emerald-400' : 'bg-rose-500/15 text-rose-400'}">${s.isHit ? 'H' : 'F'}</td>`
+      ).join('');
+
+      document.getElementById('page-grid-container').innerHTML = `
+        <table class="w-full border-collapse rounded-xl overflow-hidden border border-slate-800">
+          <thead class="bg-surface-950">
+            <tr>
+              <th class="sticky left-0 bg-surface-950 px-3 py-2.5 text-left text-[11px] uppercase tracking-wider text-slate-500">Ref.</th>
+              ${headerCols}
+            </tr>
+          </thead>
+          <tbody class="bg-surface-900">
+            ${rowsHtml}
+            <tr class="border-t border-slate-700 bg-surface-950/60">
+              <td class="sticky left-0 bg-surface-950 px-3 py-2 text-xs font-semibold text-slate-400">Result</td>
+              ${statusRow}
+            </tr>
+          </tbody>
+        </table>`;
+    }
+
+    // Initialize app on load
+    window.addEventListener('DOMContentLoaded', () => {
+      onAlgoChange();
+      loadSampleProcesses();
+      runPageSimulation();
+    });
+  </script>
+</body>
+</html>
